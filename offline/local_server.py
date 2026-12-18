@@ -326,6 +326,31 @@ class Handler(BaseHTTPRequestHandler):
         module = (form.get("m") or [""])[0]
         action = (form.get("a") or [""])[0]
         username = (form.get("username") or ["jinggai"])[0]
+        # The native client fetches a server catalog before login. Returning
+        # the save object for this GET route makes its catalog parser fail.
+        if self.command == "GET" and parts.path.rstrip("/") == "/mir.phpffffvffff":
+            server = {
+                "id": 5, "server": 5, "s": 5, "area": 5,
+                "name": "单机一区", "areaname": "单机一区",
+                "url": f"http://{HOST}:{PORT}/game/do.php",
+                "gameurl": f"http://{HOST}:{PORT}/game/do.php",
+                "state": 1, "status": 1, "ver": 1,
+            }
+            catalog = [server]
+            response = {
+                "b": 1, "t": "ok", "d": catalog, "data": catalog,
+                "list": catalog, "server": catalog, "servers": catalog,
+                "area": catalog, "areas": catalog,
+            }
+            payload = json.dumps(response, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(payload)
+            print(f"server catalog GET {self.path} -> local area 5", flush=True)
+            return
         if MODE == "proxy":
             # Forward one probe to the historical endpoint so the exact
             # response schema can be captured without modifying the client.
