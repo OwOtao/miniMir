@@ -2,12 +2,12 @@
   "source": "game.exe",
   "source_sha256": "e8d70078fce5acce2efc6622454fd52e53440c1c36d1121713e9cecbe33bec18",
   "output": "game_offline.exe",
-  "output_sha256": "951f9ca96acd2c2cc8fafd3e5abdd23420bd642f9b1884928aed76d6b1c8997b",
+  "output_sha256": "76822f3fc33cba9a0e2a4dfa169f0e3320855b0ce90dbf1f4b42b00c116d9f38",
   "local_base": "http://127.0.0.1:8080/",
+  "server_catalog": "http://127.0.0.1:8080/mir.phpffffvffff",
   "replacements": {
     "primary resource base": 1,
-    "primary server-discovery URL": 1,
-    "fallback server-discovery URL": 1
+    "server-discovery fallback list": 1
   },
-  "created_utc": "2026-12-18T01:55:52.726001+00:00"
+  "created_utc": "2026-12-18T09:17:28.931901+00:00"
 }

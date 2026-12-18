@@ -5,10 +5,10 @@ if (-not $python) { $python = Get-Command py -ErrorAction SilentlyContinue }
 if (-not $python) {
     Write-Error 'Python 3 is required to run the local compatibility probe.'
 }
-if (-not (Test-Path -LiteralPath (Join-Path $root 'game_offline.exe'))) {
-    & $python.Source (Join-Path $root 'patch_client.py')
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-}
+# Rebuild the routed copy on each launch so fixes to the patcher cannot leave
+# a stale game_offline.exe in use. The original game.exe remains untouched.
+& $python.Source (Join-Path $root 'patch_client.py')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 # The offline response envelope is accepted by the client and opens the role
 # creation flow.  Override with OFFLINE_MODE when probing another response.
 if (-not $env:OFFLINE_MODE) { $env:OFFLINE_MODE = 'md5reg' }
