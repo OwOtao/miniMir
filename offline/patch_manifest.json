@@ -1,0 +1,13 @@
+{
+  "source": "game.exe",
+  "source_sha256": "e8d70078fce5acce2efc6622454fd52e53440c1c36d1121713e9cecbe33bec18",
+  "output": "game_offline.exe",
+  "output_sha256": "951f9ca96acd2c2cc8fafd3e5abdd23420bd642f9b1884928aed76d6b1c8997b",
+  "local_base": "http://127.0.0.1:8080/",
+  "replacements": {
+    "primary resource base": 1,
+    "primary server-discovery URL": 1,
+    "fallback server-discovery URL": 1
+  },
+  "created_utc": "2026-12-18T01:55:52.726001+00:00"
+}
