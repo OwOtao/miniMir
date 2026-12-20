@@ -508,6 +508,135 @@ def _client_item_rows(rows: list[dict], seat_value: int | None = None) -> list[d
     return out
 
 
+EQUIPMENT_SEATS = {
+    "武器": [1], "衣服": [2], "头盔": [3], "项链": [4], "勋章": [5],
+    "手镯": [6, 7], "戒指": [8, 9], "杂物": [10], "腰带": [11],
+    "靴子": [12], "宝石": [13], "石头": [13],
+}
+EQUIPMENT_STAT_FIELDS = {
+    "a1": "za1", "a2": "za2", "b1": "zb1", "b2": "zb2",
+    "c1": "zc1", "c2": "zc2", "d1": "zd1", "d2": "zd2",
+    "e1": "ze1", "e2": "ze2", "f1": "zf1",
+}
+
+
+def _apply_equipment_stats(saved: dict, template: dict, sign: int = 1) -> None:
+    """Add (sign=1) or remove (sign=-1) an equipment's stat bonuses."""
+    c = saved["character"]
+    for source, target in EQUIPMENT_STAT_FIELDS.items():
+        value = _num(template.get(source), 0)
+        if value:
+            c[target] = _num(c.get(target), 0) + sign * value
+    for source, target in (("hp", "maxhp"), ("mp", "maxmp")):
+        value = _num(template.get(source), 0)
+        if value:
+            c[target] = max(1, _num(c.get(target), 1) + sign * value)
+            if target == "maxhp":
+                c["hp"] = max(1, min(c[target], _num(c.get("hp"), c[target]) + max(0, sign * value)))
+            else:
+                c["mp"] = max(0, min(c[target], _num(c.get("mp"), c[target]) + max(0, sign * value)))
+
+
+def _add_bag_item(saved: dict, itemid: int, qty: int = 1) -> None:
+    if itemid <= 0 or qty <= 0:
+        return
+    bag = saved.setdefault("items", {}).setdefault("bag", [])
+    row = next((x for x in bag if _num(x.get("id", x.get("itemid"))) == itemid), None)
+    if row is None:
+        bag.append({"id": itemid, "itemid": itemid, "num": qty, "count": qty})
+    else:
+        row["num"] = _num(row.get("num", row.get("count")), 0) + qty
+        row["count"] = row["num"]
+
+
+def _equipment_update_row(itemid: int, seat: int) -> dict:
+    """Full inline equipment row expected by the native 'item' handler."""
+    row = {"id": itemid, "itemid": itemid, "num": 1, "count": 1, "seat": seat,
+           "xhp": 0, "xmp": 0, "x1": 0, "x2": 0, "x3": 0, "x4": 0,
+           "x5": 0, "x6": 0, "slvl": 0, "g1": 0, "g2": 0}
+    return row
+
+
+def _use_item(saved: dict, form: dict) -> dict:
+    """Handle m=item&a=yong: equip gear or read a skill book.
+
+    The live response carries inline ``item`` mutations.  Bag decrements are
+    sent as {"id": ..., "seat": 101, "num": -1}; equipment additions use its
+    equipment-slot seat (1..13) and the client merges both into its views.
+    """
+    items = saved.setdefault("items", {})
+    bag = items.setdefault("bag", [])
+    ident = _num((form.get("id") or ["0"])[0], 0)
+    row = next((x for x in bag if _num(x.get("id", x.get("itemid"))) == ident), None)
+    if row is None:
+        row = next((x for x in bag if _num(x.get("itemid")) == ident), None)
+    if row is None:
+        return {"b": 0, "t": "物品不存在或数量不足"}
+    qty = max(1, _num((form.get("num") or ["1"])[0], 1))
+    have = _num(row.get("num", row.get("count")), 0)
+    if have < qty:
+        return {"b": 0, "t": "物品不存在或数量不足"}
+    itemid = _num(row.get("itemid", row.get("id")), ident)
+    template = _find_row("item", itemid) or {}
+    aclass = str(template.get("aclass") or "")
+    bclass = str(template.get("bclass") or "")
+    c = saved["character"]
+    updates = []
+    if aclass == "装备":
+        need_level = _num(template.get("lvl"), 1)
+        if need_level > _num(c.get("level"), 1):
+            return {"b": -1, "t": "等级太低无法使用"}
+        sex_need = _num(template.get("cclass"), 0)
+        if sex_need in (1, 2) and _num(c.get("sex"), 0) in (1, 2) and sex_need != _num(c.get("sex"), 0):
+            return {"b": -1, "t": "性别不符，无法使用"}
+        seat_candidates = EQUIPMENT_SEATS.get(bclass, [10])
+        equips = items.setdefault("equipment", [])
+        seat = next((s for s in seat_candidates
+                     if not any(_num(x.get("seat")) == s for x in equips)), None)
+        replaced = None
+        if seat is None:
+            seat = seat_candidates[0]
+            replaced = next((x for x in equips if _num(x.get("seat")) == seat), None)
+        if replaced is not None:
+            old_id = _num(replaced.get("itemid", replaced.get("id")), 0)
+            old_tpl = _find_row("item", old_id) or {}
+            _apply_equipment_stats(saved, old_tpl, -1)
+            equips.remove(replaced)
+            _add_bag_item(saved, old_id, _num(replaced.get("num"), 1) or 1)
+            updates.append({"id": old_id, "seat": 101, "num": _num(replaced.get("num"), 1) or 1})
+        row["num"] = have - qty
+        row["count"] = row["num"]
+        if row["num"] <= 0:
+            bag.remove(row)
+        updates.append({"id": ident, "seat": 101, "num": -qty})
+        new_row = _equipment_update_row(itemid, seat)
+        equips.append(new_row)
+        _apply_equipment_stats(saved, template, 1)
+        updates.append(dict(new_row))
+        return {"b": 1, "t": "穿装备成功", "item": updates,
+                "user": _guaji_start_status(saved)}
+    if bclass == "技能":
+        skill_id = _num(template.get("hp"), 0)
+        if skill_id > 0:
+            skills = saved.setdefault("skills", [])
+            existing = next((s for s in skills
+                             if _num(s.get("skillid", s.get("id"))) == skill_id), None)
+            if existing is None:
+                existing = {"skillid": skill_id, "id": skill_id, "lvl": 0,
+                            "name": template.get("name", "")}
+                skills.append(existing)
+            existing["lvl"] = _num(existing.get("lvl"), 0) + qty
+            row["num"] = have - qty
+            row["count"] = row["num"]
+            if row["num"] <= 0:
+                bag.remove(row)
+            updates.append({"id": ident, "seat": 101, "num": -qty})
+            return {"b": 1, "item": updates, "skill": skills,
+                    "user": _guaji_start_status(saved),
+                    "t": f"使用成功：{template.get('name', '技能')}提升至{existing['lvl']}级"}
+    return {"b": 1, "t": "该物品暂时无法使用，未消耗"}
+
+
 def _resource_response(module: str, action: str, form: dict, saved: dict) -> dict:
     """Build a tolerant success envelope for post-login initialization calls."""
     # Some client builds only advance when the initialization endpoint keeps
@@ -621,12 +750,16 @@ def _resource_response(module: str, action: str, form: dict, saved: dict) -> dic
     if module == "item" and action == "loaditem":
         item_type = int((form.get("type") or ["1"])[0] or 1)
         items = saved.get("items", {})
-        key = {1: "bag", 2: "equipment", 3: "warehouse"}.get(item_type, "bag")
+        # Live protocol: type 1 = backpack, 2 = warehouse, 3 = equipped gear.
+        key = {1: "bag", 2: "warehouse", 3: "equipment"}.get(item_type)
+        rows = items.get(key, []) if key else []
         seat_value = 101 if item_type == 1 else None
-        payload = {"item": _client_item_rows(items.get(key, []), seat_value), "b": 1}
-        if item_type == 1 and not items.get(key, []):
+        payload = {"item": _client_item_rows(rows, seat_value), "b": 1}
+        if item_type == 1 and not rows:
             payload["user"] = {"item102": "\u65e0"}
         return payload
+    if module == "item" and action == "yong":
+        return _use_item(saved, form)
     if module == "item" and action == "loadtop":
         data = {"page": int((form.get("page") or ["1"])[0] or 1), "list": []}
         if VARIANT in ("generic", "boot"):
