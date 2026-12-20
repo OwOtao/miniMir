@@ -2,7 +2,7 @@
   "version": 2,
   "has_character": false,
   "account": {
-    "username": "",
+    "username": "qweqwe",
     "server": 1,
     "userid": 1
   },
@@ -30,7 +30,7 @@
     "zd1": 5,
     "zd2": 10,
     "speed": 10,
-    "created_utc": "2026-12-20T04:16:41.789468+00:00"
+    "created_utc": "2026-12-20T04:20:49.510319+00:00"
   },
   "skills": [],
   "items": {
@@ -45,5 +45,5 @@
     "guajitime": 0,
     "drops": []
   },
-  "last_seen_utc": "2026-12-20T04:16:41.789468+00:00"
+  "last_seen_utc": "2026-12-20T04:20:35.895381+00:00"
 }

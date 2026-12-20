@@ -28,6 +28,8 @@ cd offline
 
 `offline/pz.ini` 使用 GBK 编码并设置 `server=1`；`offline/save.json` 的 `has_character` 记录是否已经创建过角色。完整的登录响应格式见 `offline/protocol_notes.md` 与 `offline/单机试验说明.md`。
 
+角色名在服务端写入存档前校验：2–6 个中文、字母或数字。名字为空或不合法时会提示“角色名不合法，长度在2-6之间不能有特殊字符。”并停留在创建角色界面，不会再因空名字写入坏存档而触发“运行时出错（错误代码 4）”。
+
 原始客户端没有上传；补丁版保留在 `offline/game_offline.exe`，原始文件 SHA-256 记录在 `offline/patch_manifest.json`。
 
 ## 许可

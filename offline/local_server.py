@@ -98,8 +98,25 @@ def normalize_save(data: dict) -> dict:
         # Saves written before has_character existed only got a username after
         # a successful registration + login, so treat them as having a role.
         base["has_character"] = True
+    if base.get("has_character") and not _valid_character_name(base.get("character", {}).get("name")):
+        # Older builds accepted an empty name and saved it as a real
+        # character.  The native client then crashed with error 4
+        # ("数组成员引用下标必须大于等于1") while initializing the main
+        # window.  Drop that broken character so the user can create it again.
+        base["has_character"] = False
+        base["character"]["name"] = ""
     base["version"] = max(int(base.get("version", 1) or 1), 2)
     return base
+
+
+def _valid_character_name(name) -> bool:
+    """Match the live server's role-name rule: 2-6 chars, no special chars."""
+    if not isinstance(name, str):
+        return False
+    name = name.strip()
+    if not 2 <= len(name) <= 6:
+        return False
+    return all(ch.isalnum() or "\u4e00" <= ch <= "\u9fff" for ch in name)
 
 
 def _local_areas() -> list[dict]:
@@ -580,10 +597,16 @@ class Handler(BaseHTTPRequestHandler):
             # Character creation follows the accepted login envelope.  Keep
             # the response small for protocol probing, with a richer variant
             # available when the client expects account/character metadata.
-            name = (form.get("name") or ["offlinehero"])[0]
-            job = int((form.get("job") or ["0"])[0] or 0)
-            sex = int((form.get("sex") or ["0"])[0] or 0)
-            if MODE == "regb0":
+            name = ((form.get("name") or ["offlinehero"])[0] or "").strip()
+            job = _num((form.get("job") or ["0"])[0], 0)
+            sex = _num((form.get("sex") or ["0"])[0], 0)
+            invalid_name = MODE in ("md5tokens", "md5reg", "md5full") and not _valid_character_name(name)
+            if invalid_name:
+                # Reject before writing the save.  The old code stored an
+                # empty-name character and returned b=1, which crashed the
+                # native client on the following initialization requests.
+                response = {"b": -1, "t": "角色名不合法，长度在2-6之间不能有特殊字符。"}
+            elif MODE == "regb0":
                 response = {"b": 0, "t": "ok"}
             elif MODE == "regbm1":
                 response = {"b": -1, "t": "ok"}
