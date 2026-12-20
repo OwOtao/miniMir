@@ -24,7 +24,9 @@ cd offline
 
 ## 当前状态
 
-已验证本地登录、角色创建，以及用户、技能、物品和系统初始化请求。战斗结算和完整成长接口仍在还原，本地服务会记录请求并返回兼容空数据。
+已验证本地登录、角色创建、主界面初始化、战斗与挂机结算。客户端使用原版两步登录流程：账号登录的响应需返回 `md5` 和非空 `area` 区服列表，选定区服后再返回“请创建角色”或“登录成功”。本地服务默认模式已按该协议返回，登录不再卡在“获取服务器信息出错，请稍后再试！”。
+
+`offline/pz.ini` 使用 GBK 编码并设置 `server=1`；`offline/save.json` 的 `has_character` 记录是否已经创建过角色。完整的登录响应格式见 `offline/protocol_notes.md` 与 `offline/单机试验说明.md`。
 
 原始客户端没有上传；补丁版保留在 `offline/game_offline.exe`，原始文件 SHA-256 记录在 `offline/patch_manifest.json`。
 

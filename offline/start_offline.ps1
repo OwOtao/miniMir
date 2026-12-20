@@ -9,9 +9,12 @@ if (-not $python) {
 # a stale game_offline.exe in use. The original game.exe remains untouched.
 & $python.Source (Join-Path $root 'patch_client.py')
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-# The offline response envelope is accepted by the client and opens the role
-# creation flow.  Override with OFFLINE_MODE when probing another response.
-if (-not $env:OFFLINE_MODE) { $env:OFFLINE_MODE = 'md5reg' }
+# The default response set completes login, role creation, and the native
+# initialization sequence. Override these variables only when probing a
+# different protocol response.
+if (-not $env:OFFLINE_MODE) { $env:OFFLINE_MODE = 'md5tokens' }
+if (-not $env:OFFLINE_ASCII) { $env:OFFLINE_ASCII = '1' }
+if (-not $env:OFFLINE_USER_SHAPE) { $env:OFFLINE_USER_SHAPE = 'validlocal' }
 # Remove only a stale copy of this local server if it owns the loopback port.
 $stale = Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8080 -State Listen -ErrorAction SilentlyContinue
 foreach ($c in $stale) {

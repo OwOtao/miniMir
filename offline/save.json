@@ -1,14 +1,49 @@
 {
-  "version": 1,
+  "version": 2,
+  "has_character": false,
   "account": {
-    "username": "jinggai",
-    "server": 5
+    "username": "",
+    "server": 1,
+    "userid": 1
   },
   "character": {
     "name": "offlinehero",
     "job": 0,
     "sex": 0,
-    "created_utc": "2026-12-18T05:48:23.430551+00:00"
+    "userid": 1,
+    "area": 2,
+    "areaname": "Offline",
+    "level": 1,
+    "gamelvl": 1,
+    "exp": 0,
+    "next_exp": 100,
+    "gold": 1000,
+    "yuanbao": 100,
+    "hp": 100,
+    "maxhp": 100,
+    "mp": 50,
+    "maxmp": 50,
+    "map": 1,
+    "guajitime": 0,
+    "za1": 10,
+    "za2": 20,
+    "zd1": 5,
+    "zd2": 10,
+    "speed": 10,
+    "created_utc": "2026-12-20T04:09:14.183814+00:00"
   },
-  "last_seen_utc": "2026-12-18T05:48:23.430551+00:00"
+  "skills": [],
+  "items": {
+    "bag": [],
+    "warehouse": [],
+    "equipment": []
+  },
+  "achievements": [],
+  "hh": {
+    "map": 1,
+    "started": false,
+    "guajitime": 0,
+    "drops": []
+  },
+  "last_seen_utc": "2026-12-20T04:09:14.183814+00:00"
 }

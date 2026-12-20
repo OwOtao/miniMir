@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import hashlib
 import os
+import secrets
 import urllib.request
 import threading
 import random
@@ -21,7 +22,14 @@ from urllib.parse import parse_qs, urlsplit
 HERE = Path(__file__).resolve().parent
 HOST = "127.0.0.1"
 PORT = 8080
-MODE = os.environ.get("OFFLINE_MODE", "md5reg").strip().lower()
+CATALOG_SERVER = int(os.environ.get("OFFLINE_SERVER", "1") or 1)
+MODE = os.environ.get("OFFLINE_MODE", "md5tokens").strip().lower()
+VARIANT = os.environ.get("OFFLINE_VARIANT", "default").strip().lower()
+USER_VARIANT = os.environ.get("OFFLINE_USER_VARIANT", "").strip().lower()
+USER_SHAPE = os.environ.get("OFFLINE_USER_SHAPE", "validlocal").strip().lower()
+ACHIEVE_VARIANT = os.environ.get("OFFLINE_ACHIEVE", "native").strip().lower()
+ASCII_JSON = os.environ.get("OFFLINE_ASCII", "1").strip().lower() in ("1", "true", "yes")
+BOOTSTRAP_DONE = False
 LOG = HERE / "requests.jsonl"
 SAVE = HERE / "save.json"
 LOCK = threading.Lock()
@@ -45,10 +53,11 @@ def _new_state() -> dict:
     now = datetime.now(timezone.utc).isoformat()
     return {
         "version": 2,
-        "account": {"username": "", "server": 5, "userid": 1},
+        "has_character": False,
+        "account": {"username": "", "server": 1, "userid": 1},
         "character": {
             "name": "offlinehero", "job": 0, "sex": 0,
-            "userid": 1, "area": 5, "areaname": "单机一区",
+            "userid": 1, "area": 2, "areaname": "Offline",
             "level": 1, "gamelvl": 1, "exp": 0, "next_exp": 100,
             "gold": 1000, "yuanbao": 100, "hp": 100, "maxhp": 100,
             "mp": 50, "maxmp": 50, "map": 1, "guajitime": 0,
@@ -79,8 +88,36 @@ def normalize_save(data: dict) -> dict:
     for key in ("skills", "achievements"):
         if isinstance(data.get(key), list):
             base[key] = data[key]
+    if "has_character" in data:
+        base["has_character"] = bool(data.get("has_character"))
+    elif isinstance(data.get("account"), dict) and str(data["account"].get("username") or "").strip():
+        # Saves written before has_character existed only got a username after
+        # a successful registration + login, so treat them as having a role.
+        base["has_character"] = True
     base["version"] = max(int(base.get("version", 1) or 1), 2)
     return base
+
+
+def _local_areas() -> list[dict]:
+    """One local game area in the exact schema returned by the live server.
+
+    The native client reads md5 + area from the first login response and only
+    continues when area is a non-empty array.  A single entry also makes the
+    client auto-select the area instead of opening an area chooser.
+    """
+    return [{
+        "server": 1, "area": 2, "name": "本地一区",
+        "class": "分区", "date": "2026-01-01 00:00:00",
+    }]
+
+
+def _new_login_token() -> str:
+    """Session token accepted by the native client (live format: 70544.m<hex>)."""
+    return f"70544.m{secrets.token_hex(8)}"
+
+
+def _has_character(saved: dict) -> bool:
+    return bool(saved.get("has_character"))
 
 
 def read_save() -> dict:
@@ -214,7 +251,7 @@ def _state_view(saved: dict) -> dict:
         "username": account.get("username", ""),
         "userid": character.get("userid", account.get("userid", 1)),
         "area": character.get("area", account.get("server", 5)),
-        "areaname": character.get("areaname", "单机一区"),
+        "areaname": character.get("areaname", "Offline"),
         "ver": 1,
         "gameurl": f"http://{HOST}:{PORT}/",
         "skills": saved.get("skills", []),
@@ -224,11 +261,159 @@ def _state_view(saved: dict) -> dict:
     return view
 
 
+def _native_user_payload(saved: dict) -> tuple[dict, dict]:
+    """Shape the user/load response like the original server response."""
+    c = saved.get("character", {})
+    a = saved.get("account", {})
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    level = _num(c.get("level", c.get("gamelvl", 1)), 1)
+    user = {
+        "name": c.get("name", "offlinehero"), "jobset": _num(c.get("job", 0)),
+        "job": _num(c.get("job", 0)), "sex": _num(c.get("sex", 0)),
+        "job1": _num(c.get("job", 0)), "sex1": _num(c.get("sex", 0)),
+        "job2": 0, "sex2": 0, "job3": 0, "sex3": 0,
+        "lvl": level, "vipdate": "", "met": 0, "dj": 0, "title": 0,
+        "jf": 0, "exp": _num(c.get("exp", 0)), "exptwo": 0, "cbexp": 0,
+        "money": _num(c.get("gold", c.get("qian", 0))),
+        "qian": _num(c.get("gold", c.get("qian", 0))),
+        "gold": _num(c.get("gold", c.get("qian", 0))), "goldlog": 0,
+        "tggold": 0, "redbag": 0, "war": 0, "vip": "", "rep": 0,
+        "w0": 0, "w1": 0, "w2": 0, "w3": 0, "w4": 0, "w5": 0,
+        "zhp": _num(c.get("hp", c.get("maxhp", 30)), 30),
+        "zmp": _num(c.get("mp", c.get("maxmp", 25)), 25),
+        "za1": _num(c.get("za1", 0)), "za2": _num(c.get("za2", 1), 1),
+        "zb1": _num(c.get("zb1", 0)), "zb2": _num(c.get("zb2", 0)),
+        "zc1": _num(c.get("zc1", 0)), "zc2": _num(c.get("zc2", 0)),
+        "zd1": _num(c.get("zd1", 0)), "zd2": _num(c.get("zd2", 0)),
+        "ze1": _num(c.get("ze1", 0)), "ze2": _num(c.get("ze2", 0)),
+        "zf1": _num(c.get("zf1", 0)), "speed": _num(c.get("speed", 0)),
+        "guaji": _num(saved.get("hh", {}).get("guaji", 0)),
+        "guajimap": _num(saved.get("hh", {}).get("map", c.get("map", 0))),
+        "guajitime": saved.get("hh", {}).get("guajitime", ""),
+        "set_xishu": 0, "set_xingyun": 0, "set_fujia": 0, "signnum": 0,
+        "map": _num(c.get("map", 0)), "mapboss": 0, "taskid": 0,
+        "hj_num": 0, "hj_lvl": 0, "hj_top": 0, "mj_num": 0, "mj_lvl": 0,
+        "mj_top": 0, "yb_num": _num(c.get("yuanbao", 0)), "yb_djnum": 0,
+        "jy": 0, "wk_lvl": 0, "ku": 0, "pknum": 0, "bxnum": 0,
+        "bt_num": 0, "id": _num(c.get("userid", a.get("userid", 1)), 1),
+        "server": _num(a.get("server", 5), 5),
+        "area": _num(c.get("area", a.get("server", 5)), 5),
+        "lastlogintime": now, "vipguaji": 24, "severtime": now,
+        "redbagon": "ON", "t": "",
+    }
+    data = {
+        "qqqun": 48942399, "server": user["server"], "ver": 3.1,
+        "exp": 5, "payurl": f"http://{HOST}:{PORT}/pay?id={user['id']}",
+        "payurlpt": "", "talk": 60, "hj_exp": 2, "gamelvl": 10,
+        "areaname": c.get("areaname", "Offline"), "area": user["area"],
+    }
+    if USER_SHAPE in ("online", "valid", "validlocal"):
+        valid_id = 74520 if USER_SHAPE == "online" else 100001
+        user.update({
+            "id": valid_id, "server": 1, "area": 2,
+        })
+        data.update({"server": 1, "area": 2, "areaname": "Offline" if USER_SHAPE == "validlocal" else "online"})
+    if USER_SHAPE in ("online", "validstats"):
+        user.update({
+            "jobset": 1, "job": 1, "sex": 1, "job1": 1, "sex1": 1,
+            "exp": 0, "money": 0, "qian": 0, "gold": 0,
+            "zhp": 30, "zmp": 25, "za1": 0, "za2": 1,
+            "id": 74520 if USER_SHAPE == "online" else 100001, "server": 1, "area": 2,
+        })
+        data.update({"server": 1, "area": 2, "areaname": "online"})
+    if USER_SHAPE == "validlocal":
+        user.update({
+            "jobset": 1, "job": 1, "sex": 1, "job1": 1, "sex1": 1,
+            "zhp": max(30, _num(c.get("hp", 30))),
+            "zmp": max(25, _num(c.get("mp", 25))),
+            "za1": 0, "za2": max(1, _num(c.get("za2", 1))),
+        })
+    return user, data
+
+
+def _native_achievements(class_id: int | None = None) -> list[dict]:
+    rows = game_data().get("achieve", [])
+    if ACHIEVE_VARIANT == "empty":
+        return []
+    if class_id is not None:
+        rows = [row for row in rows if _num(row.get("class")) == class_id]
+    if ACHIEVE_VARIANT in ("one", "first"):
+        rows = rows[:1]
+    elif ACHIEVE_VARIANT in ("six", "first6"):
+        rows = rows[:6]
+    elif ACHIEVE_VARIANT in ("ten", "first10"):
+        rows = rows[:10]
+    out = []
+    for row in rows:
+        item = dict(row)
+        for key in ("id", "class", "cid", "type", "num"):
+            if key in item:
+                item[key] = _num(item.get(key))
+        out.append(item)
+    return out
+
+
+def _native_top_items() -> list[dict]:
+    """Return the eight rows the native client allocates for the top-item panel."""
+    rows = []
+    names = ["离线榜首", "离线勇者", "挂机达人", "本地战神"]
+    for index in range(8):
+        rows.append({
+            "id": 90000000 + index, "userid": 1,
+            "itemid": 641 if index < 4 else 643, "num": 1,
+            "seat": 501 + index, "binding": 0, "suo": 0,
+            "xhp": 0, "xmp": 0, "x1": 0, "x2": 0,
+            "x3": 0, "x4": 0, "x5": 0, "x6": 0,
+            "slvl": 0, "g1": index + 1, "g2": 50,
+            "sc": 100, "job": 1 + (index % 3),
+            "sex": 1 + (index % 2), "name": names[index % len(names)],
+        })
+    return rows
+
+
+def _native_talk() -> list[dict]:
+    return [
+        {"n": 5, "t": "欢迎进入离线传奇，祝游戏愉快"},
+        {"n": 5, "t": "本地模式已启用，聊天内容保存在本机"},
+        {"userid": 0, "n": 0, "t": "系统：挂机战斗会自动获得经验和金币"},
+        {"userid": 0, "n": 0, "t": "系统：背包和装备数据会写入离线存档"},
+        {"userid": 0, "n": 0, "t": "系统：可在地图界面开始或停止挂机"},
+        {"userid": 0, "n": 0, "t": "系统：祝你好运！"},
+    ]
+
+
 def _resource_response(module: str, action: str, form: dict, saved: dict) -> dict:
     """Build a tolerant success envelope for post-login initialization calls."""
+    # Some client builds only advance when the initialization endpoint keeps
+    # the original server's generic response shape.  This probe mode is kept
+    # explicit so the normal local state responses remain available.
+    global BOOTSTRAP_DONE
+    bootstrap_mode = VARIANT in ("generic", "boot")
+    if bootstrap_mode and not BOOTSTRAP_DONE:
+        if module == "item" and action == "loadtop":
+            BOOTSTRAP_DONE = True
+        return {"code": 0, "success": True, "msg": "local probe", "data": {}}
+    if VARIANT == "hybrid" and ((module, action) in {
+            ("user", "help"), ("achieve", "loadsys"), ("achieve", "load")}):
+        return {"code": 0, "success": True, "msg": "local probe", "data": {}}
     if action in ("load", "loadone", "skill", "loaditem"):
         _advance_guaji(saved)
     view = _state_view(saved)
+    if module == "user" and action == "load" and USER_VARIANT:
+        if USER_VARIANT == "generic":
+            return {"code": 0, "success": True, "msg": "local probe", "data": {}}
+        if USER_VARIANT == "state_flat":
+            return {"code": 0, "success": True, "msg": "local probe", "data": view}
+        if USER_VARIANT == "state_d":
+            return {"code": 0, "success": True, "msg": "local probe", "data": {"d": view}}
+        if USER_VARIANT == "b_state":
+            return {"b": 1, "t": "ok", "d": view, **view}
+        if USER_VARIANT == "b_data":
+            return {"b": 1, "t": "ok", "data": view}
+        if USER_VARIANT == "b_state_min":
+            return {"b": 1, "d": view}
+        if USER_VARIANT == "flat":
+            return view
     if module == "fight" and action == "boss":
         ident = _num((form.get("id") or ["1"])[0], 1)
         target = _find_row("boss", ident) or _find_row("monster", ident) or {"id": ident, "name": "offline monster", "zhp": 100, "zmp": 0}
@@ -262,38 +447,58 @@ def _resource_response(module: str, action: str, form: dict, saved: dict) -> dic
         saved.setdefault("hh", {}).update({"started": False, "guaji": 0})
         return {"b": 1, "t": "ok", "d": reward, "result": reward}
     if module == "user" and action == "help":
-        help_data = {"id": int((form.get("id") or ["1"])[0] or 1), "list": []}
-        return {"b": 1, "t": "ok", "d": help_data, "help": help_data}
+        help_text = (
+            "offline help<br>ordinary wash can rearrange equipment coefficients.<br><br>"
+            "Use gold for ordinary wash; special wash uses yuanbao.<br><br>"
+            "Please check your balance before washing equipment."
+        )
+        return {"b": 1, "t": help_text}
+    if module == "user" and action == "talk":
+        return {"talk": _native_talk(), "date": int(time.time()),
+                "data": {"gameurl": f"http://{HOST}:{PORT}/"}, "b": 1}
+    if module == "user" and action == "getgold":
+        character = saved.get("character", {})
+        gold = _num(character.get("gold", character.get("qian", 0)))
+        return {"user": {"wk_lvl": 0, "qian": gold, "gold": gold,
+                             "redbag": 0, "goldlog": 0},
+                "b": 1, "t": "offline refresh"}
     if module == "user" and action == "load":
-        return {"b": 1, "t": "ok", "d": view, **view}
+        native_user, native_data = _native_user_payload(saved)
+        return {"user": native_user, "data": native_data, "b": 1}
     if module == "achieve" and action == "loadsys":
-        data = {"type": int((form.get("type") or ["1"])[0] or 1),
-                "list": saved.get("achievements", []),
-                "achievements": saved.get("achievements", [])}
-        return {"b": 1, "t": "ok", "d": data, "list": data["list"]}
+        requested_class = _num((form.get("type") or ["1"])[0] or 1, 1)
+        all_achieve = _native_achievements(requested_class)
+        if VARIANT == "achievefull":
+            return {"b": 1, "t": "ok", "d": all_achieve, "list": all_achieve,
+                    "sysachieve": all_achieve, "achieve": all_achieve, "data": all_achieve}
+        return {"sysachieve": all_achieve, "b": 1}
     if module == "achieve" and action == "load":
-        data = {"type": int((form.get("type") or ["1"])[0] or 1),
-                "list": saved.get("achievements", []),
-                "achievements": saved.get("achievements", [])}
-        return {"b": 1, "t": "ok", "d": data, "list": data["list"]}
+        requested_class = _num((form.get("type") or ["1"])[0] or 1, 1)
+        all_achieve = _native_achievements(requested_class)
+        if VARIANT == "achievefull":
+            return {"b": 1, "t": "ok", "d": all_achieve, "list": all_achieve,
+                    "sysachieve": all_achieve, "achieve": all_achieve, "data": all_achieve}
+        return {"achieve_type": int((form.get("type") or ["1"])[0] or 1),
+                "achieve_cid": 0, "b": 1}
     if module == "skill" and action == "skill":
-        data = {"list": saved.get("skills", []), "skills": saved.get("skills", [])}
-        return {"b": 1, "t": "ok", "d": data, "list": data["list"]}
+        return {"skill": saved.get("skills", []), "b": 1}
     if module == "skill" and action == "wx":
-        data = {"list": [], "wuxing": []}
-        return {"b": 1, "t": "ok", "d": data, "list": []}
+        return {"skill": [], "user": {"xldate": "", "wxexp": 0}, "b": 1}
     if module == "item" and action == "loaditem":
         item_type = int((form.get("type") or ["1"])[0] or 1)
         items = saved.get("items", {})
         key = {1: "bag", 2: "equipment", 3: "warehouse"}.get(item_type, "bag")
-        data = {"type": item_type, "list": items.get(key, []), "items": items.get(key, [])}
-        return {"b": 1, "t": "ok", "d": data, "list": data["list"]}
+        payload = {"item": items.get(key, []), "b": 1}
+        if item_type == 1 and not items.get(key, []):
+            payload["user"] = {"item102": "\u65e0"}
+        return payload
     if module == "item" and action == "loadtop":
         data = {"page": int((form.get("page") or ["1"])[0] or 1), "list": []}
-        return {"b": 1, "t": "ok", "d": data, "list": []}
+        if VARIANT in ("generic", "boot"):
+            BOOTSTRAP_DONE = True
+        return {"topitem": _native_top_items(), "user": {"exptwo": 0}, "b": 1}
     if module == "hh" and action == "loadone":
-        data = dict(saved.get("hh", {}))
-        return {"b": 1, "t": "ok", "d": data, **data}
+        return {"b": 1}
     return {"b": 1, "t": "ok", "d": saved}
 
 
@@ -330,8 +535,8 @@ class Handler(BaseHTTPRequestHandler):
         # the save object for this GET route makes its catalog parser fail.
         if self.command == "GET" and parts.path.rstrip("/") == "/mir.phpffffvffff":
             server = {
-                "id": 5, "server": 5, "s": 5, "area": 5,
-                "name": "单机一区", "areaname": "单机一区",
+                "id": CATALOG_SERVER, "server": CATALOG_SERVER, "s": CATALOG_SERVER, "area": CATALOG_SERVER,
+                "name": "Offline", "areaname": "Offline",
                 "url": f"http://{HOST}:{PORT}/game/do.php",
                 "gameurl": f"http://{HOST}:{PORT}/game/do.php",
                 "state": 1, "status": 1, "ver": 1,
@@ -342,14 +547,14 @@ class Handler(BaseHTTPRequestHandler):
                 "list": catalog, "server": catalog, "servers": catalog,
                 "area": catalog, "areas": catalog,
             }
-            payload = json.dumps(response, ensure_ascii=False).encode("utf-8")
+            payload = json.dumps(response, ensure_ascii=ASCII_JSON).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(payload)))
             self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(payload)
-            print(f"server catalog GET {self.path} -> local area 5", flush=True)
+            print(f"server catalog GET {self.path} -> local area {CATALOG_SERVER}", flush=True)
             return
         if MODE == "proxy":
             # Forward one probe to the historical endpoint so the exact
@@ -362,6 +567,7 @@ class Handler(BaseHTTPRequestHandler):
                              "Referer": "http://mir.uuuyx.com/mir/"})
                 with urllib.request.urlopen(upstream, timeout=20) as ur:
                     payload = ur.read(2_000_000)
+                print(f"PROXY_RESPONSE {payload[:1000]!r}", flush=True)
                 response = None
             except Exception as exc:
                 payload = json.dumps({"b": -1, "t": str(exc)}, ensure_ascii=False).encode("utf-8")
@@ -377,7 +583,7 @@ class Handler(BaseHTTPRequestHandler):
                 response = {"b": 0, "t": "ok"}
             elif MODE == "regbm1":
                 response = {"b": -1, "t": "ok"}
-            elif MODE in ("regb1", "full", "md5reg"):
+            elif MODE in ("regb1", "full", "md5reg", "md5tokens"):
                 response = {"b": 1}
             elif MODE == "regfull":
                 response = {"b": 1, "t": "ok", "u": "jinggai", "s": 5,
@@ -393,16 +599,63 @@ class Handler(BaseHTTPRequestHandler):
                     "userid": saved["character"].get("userid", 1),
                     "created_utc": saved["character"].get("created_utc", datetime.now(timezone.utc).isoformat()),
                 })
+                saved["has_character"] = True
                 saved["last_seen_utc"] = datetime.now(timezone.utc).isoformat()
                 write_save(saved)
+        elif module == "account" and action == "login" and MODE == "md5tokens":
+            # Native login stage 1.  Response schema was captured from the
+            # live server: md5 + non-empty area[] (+ optional b/t/data).
+            # Without area[] the client pops up
+            # "获取服务器信息出错，请稍后再试！".
+            saved = read_save()
+            server_id = _num((form.get("server") or ["1"])[0], 1) or 1
+            saved["account"].update({"username": username, "server": server_id})
+            saved["last_seen_utc"] = datetime.now(timezone.utc).isoformat()
+            write_save(saved)
+            response = {
+                "md5": _new_login_token(),
+                "area": _local_areas(),
+                "data": {"gameurl": f"http://{HOST}:{PORT}/"},
+                "b": 1, "t": "登录成功",
+            }
+        elif module == "account" and action == "register" and MODE == "md5tokens":
+            saved = read_save()
+            saved["account"]["username"] = username
+            saved["last_seen_utc"] = datetime.now(timezone.utc).isoformat()
+            write_save(saved)
+            response = {"b": 1, "t": "注册成功"}
+        elif module == "login" and action in ("login", "goarea") and MODE == "md5tokens":
+            # Native login stage 2: the client sends back the chosen area
+            # code and the session token.  The live server answers either
+            # "请创建角色" (no role yet) or "登录成功" + data.updata/upurl.
+            saved = read_save()
+            saved["account"]["username"] = saved["account"].get("username") or username
+            saved["last_seen_utc"] = datetime.now(timezone.utc).isoformat()
+            write_save(saved)
+            token = _new_login_token()
+            if _has_character(saved):
+                response = {
+                    "md5": token, "b": 1, "t": "登录成功",
+                    "data": {"upurl": f"http://{HOST}:{PORT}/updata1.txt?r=1", "updata": 0},
+                }
+            else:
+                response = {"md5": token, "b": 1, "t": "请创建角色"}
         elif action in ("login", "goarea"):
             if MODE.startswith("b") and MODE[1:].lstrip("-").isdigit():
                 response = {"b": int(MODE[1:])}
             elif MODE == "success":
                 response = {"b": 1, "account": {"username": (form.get("username") or [""])[0]}, "server": 5}
-            elif MODE in ("md5", "md5reg"):
+            elif MODE in ("md5", "md5reg", "md5full", "md5tokens"):
                 seed = "|".join((form.get(k) or [""])[0] for k in ("username", "password", "val", "var", "t", "server"))
                 response = {"b": 1, "t": "ok", "md5": hashlib.md5(seed.encode()).hexdigest()}
+                if MODE == "md5tokens":
+                    response.update({"val": "localval", "ku": "localku"})
+                if MODE == "md5full":
+                    response.update({"u": username, "s": 5, "v": 1, "val": "localval", "ku": "localku",
+                                     "url": f"http://{HOST}:{PORT}/game/do.php",
+                                     "gameurl": f"http://{HOST}:{PORT}/", "area": 5,
+                                     "areaname": "Offline", "userid": 1, "username": username,
+                                     "server": 5, "d": {}})
             elif MODE in ("full", "regfull"):
                 # Candidate success envelope inferred from the web client and
                 # native client's short response keys.
@@ -419,19 +672,19 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(response, dict) and response.get("b") == 1:
                 saved = read_save()
                 saved["account"] = {"username": username, "server": int((form.get("server") or ["5"])[0] or 5)}
-                saved["character"]["area"] = saved["account"]["server"]
+                saved["character"]["area"] = 2
                 saved["last_seen_utc"] = datetime.now(timezone.utc).isoformat()
                 write_save(saved)
         else:
             saved = read_save()
-            if MODE in ("full", "regfull", "md5reg"):
+            if MODE in ("full", "regfull", "md5reg", "md5tokens"):
                 saved["last_seen_utc"] = datetime.now(timezone.utc).isoformat()
                 response = _resource_response(module, action, form, saved)
                 write_save(saved)
             else:
                 response = {"code": 0, "success": True, "msg": "local probe", "data": {}}
         if response is not None:
-            payload = json.dumps(response, ensure_ascii=False).encode("utf-8")
+            payload = json.dumps(response, ensure_ascii=ASCII_JSON).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
