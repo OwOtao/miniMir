@@ -32,7 +32,7 @@ cd offline
 
 挂机开始/结束接口（`m=fight&a=guaji`、`m=fight&a=guajioff`）现在返回原版客户端会读取的 `user` 对象（含 `guaji`、`guajimap`、`guajitime`），面板会切换为“结束挂机”、状态显示挂机计时，停止后恢复“状态：空闲中”并结算经验、金币和掉落。只返回聊天文字 `t` 会导致界面无变化。挂机掉落已按线上协议返回：`guajioff` 的 `t` 是带物品名称和数量的收益结算摘要，`item` 是本次新掉落的物品数组；背包物品行的 `seat` 必须是容器编号 `101`（不能当格子序号填 1..N，否则客户端忽略或数组越界）。`item&a=loaditem&type=1` 的已有背包行也同样补上 `seat:101`，掉落物品便会在背包中显示并随结算更新。
 
-“使用(A)”装备和技能书也已接入 `m=item&a=yong`：按线上响应返回内联的 `item` 变化（背包 `seat:101` 数量减一、装备按其槽位 `seat` 1..13 放入或替换）、更新后的 `user` 属性，以及“穿装备成功”等 `t` 消息；`item&a=loaditem` 的 `type=1/2/3` 分别对应背包、仓库、已穿戴装备（旧版把 2/3 映射反了）。使用技能书会消耗一个对应技能书并提升 `skills` 中该技能等级，返回刷新后的 `skill` 列表，技能面板会显示“强化攻击 … Lv.N”。装备/技能书具体协议见 `offline/protocol_notes.md`。
+“使用(A)”装备和技能书也已接入 `m=item&a=yong`：按线上响应返回内联的 `item` 变化（背包 `seat:101` 数量减一、装备按其槽位 `seat` 1..13 放入或替换）、更新后的 `user` 属性，以及“穿装备成功”等 `t` 消息；`item&a=loaditem` 的 `type=1/2/3` 分别对应背包、仓库、已穿戴装备（旧版把 2/3 映射反了）。使用技能书会消耗一个对应技能书并提升 `skills` 中该技能等级，返回刷新后的 `skill` 列表，技能面板会显示“强化攻击 … Lv.N”。技能面板的“升级”按钮（`m=skill&a=lvup&id=<skillid>&num=1`）也已接入：已学技能等级增加并回传更新后的 `skill`/`user`，未学技能返回“无此技能”。装备/技能书具体协议见 `offline/protocol_notes.md`。
 
 原始客户端没有上传；补丁版保留在 `offline/game_offline.exe`，原始文件 SHA-256 记录在 `offline/patch_manifest.json`。
 

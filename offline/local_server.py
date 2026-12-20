@@ -745,6 +745,17 @@ def _resource_response(module: str, action: str, form: dict, saved: dict) -> dic
                 "achieve_cid": 0, "b": 1}
     if module == "skill" and action == "skill":
         return {"skill": saved.get("skills", []), "b": 1}
+    if module == "skill" and action == "lvup":
+        skill_id = _num((form.get("id") or ["0"])[0], 0)
+        qty = max(1, _num((form.get("num") or ["1"])[0], 1))
+        skills = saved.setdefault("skills", [])
+        existing = next((s for s in skills
+                         if _num(s.get("skillid", s.get("id"))) == skill_id), None)
+        if existing is None:
+            return {"b": -1, "t": "无此技能"}
+        existing["lvl"] = _num(existing.get("lvl"), 0) + qty
+        return {"b": 1, "t": f"技能升级成功：{existing.get('name', '技能')}升至{existing['lvl']}级",
+                "skill": skills, "user": _guaji_start_status(saved)}
     if module == "skill" and action == "wx":
         return {"skill": [], "user": {"xldate": "", "wxexp": 0}, "b": 1}
     if module == "item" and action == "loaditem":
