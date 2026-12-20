@@ -21,7 +21,11 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = Path(__file__).resolve().parent
 HOST = "127.0.0.1"
-PORT = 8080
+DEFAULT_PORT = 9480
+try:
+    PORT = int(os.environ.get("OFFLINE_PORT", str(DEFAULT_PORT)) or DEFAULT_PORT)
+except ValueError:
+    PORT = DEFAULT_PORT
 CATALOG_SERVER = int(os.environ.get("OFFLINE_SERVER", "1") or 1)
 MODE = os.environ.get("OFFLINE_MODE", "md5tokens").strip().lower()
 VARIANT = os.environ.get("OFFLINE_VARIANT", "default").strip().lower()
@@ -588,7 +592,7 @@ class Handler(BaseHTTPRequestHandler):
             elif MODE == "regfull":
                 response = {"b": 1, "t": "ok", "u": "jinggai", "s": 5,
                             "v": 1, "d": {"name": name, "job": job, "sex": sex},
-                            "gameurl": "http://127.0.0.1:8080/",
+                "gameurl": f"http://{HOST}:{PORT}/",
                             "character": {"name": name, "job": job, "sex": sex}}
             else:
                 response = {"code": 0, "success": True, "msg": "local probe", "data": {}}

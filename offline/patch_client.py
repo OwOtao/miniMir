@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -12,8 +13,9 @@ SOURCE = HERE / "game.exe"
 OUTPUT = HERE / "game_offline.exe"
 MANIFEST = HERE / "patch_manifest.json"
 EXPECTED_SHA256 = "e8d70078fce5acce2efc6622454fd52e53440c1c36d1121713e9cecbe33bec18"
-LOCAL_BASE = b"http://127.0.0.1:8080/"
-SERVER_CATALOG = b"http://127.0.0.1:8080/mir.phpffffvffff"
+LOCAL_PORT = int(os.environ.get("OFFLINE_PORT", "9480") or "9480")
+LOCAL_BASE = f"http://127.0.0.1:{LOCAL_PORT}/".encode("ascii")
+SERVER_CATALOG = f"http://127.0.0.1:{LOCAL_PORT}/mir.phpffffvffff".encode("ascii")
 
 
 def sha256(data: bytes) -> str:
@@ -73,7 +75,7 @@ def main() -> None:
     )
     print(f"Wrote {OUTPUT.name}; source preserved ({digest})")
     print(f"Patched SHA-256: {sha256(patched)}")
-    print("Routes embedded HTTP base URLs to 127.0.0.1:8080.")
+    print(f"Routes embedded HTTP base URLs to 127.0.0.1:{LOCAL_PORT}.")
 
 
 if __name__ == "__main__":
