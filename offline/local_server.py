@@ -87,6 +87,20 @@ def normalize_save(data: dict) -> dict:
     for key in ("account", "character", "hh"):
         if isinstance(data.get(key), dict):
             base[key].update(data[key])
+    # Older saves stored the guaji "guajitime" as a plain number of seconds.
+    # The native client expects the wall-clock start time text, exactly like
+    # the live server ("2026-12-20 13:42:49").
+    hh = base["hh"]
+    if not isinstance(hh.get("guajitime"), str) or not hh.get("guajitime"):
+        started_text = ""
+        started = hh.get("started_utc")
+        if hh.get("started"):
+            try:
+                started_text = _guaji_time_text(datetime.fromisoformat(started).astimezone())
+            except (TypeError, ValueError):
+                started_text = _guaji_time_text()
+        hh["guajitime"] = started_text
+    base["character"]["guajitime"] = hh.get("guajitime", "")
     if isinstance(data.get("items"), dict):
         base["items"].update(data["items"])
     for key in ("skills", "achievements"):
@@ -206,6 +220,11 @@ def _apply_exp(saved: dict, amount: int):
         c["mp"] = c["maxmp"]
 
 
+def _guaji_time_text(moment=None) -> str:
+    """Human readable local start time, the format the live server sends as guajitime."""
+    return (moment or datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _grant(saved: dict, exp: int, money: int, drops=None):
     c = saved["character"]
     _apply_exp(saved, exp)
@@ -259,8 +278,25 @@ def _advance_guaji(saved: dict):
         drops.extend(_drops(mp.get("item", ""), 1))
     _grant(saved, exp, money, drops)
     hh["started_utc"] = now.isoformat()
-    hh["guajitime"] = _num(hh.get("guajitime")) + elapsed
+    hh["guajiseconds"] = _num(hh.get("guajiseconds")) + elapsed
     return {"count": count, "exp": exp, "money": money, "drop": drops}
+
+
+def _guaji_start_status(saved: dict) -> dict:
+    """The native client only changes its guaji UI when the response carries
+    a `user` object (captured from the live server):
+    {"user":{"guajimap":2,"guaji":1,"guajitime":"YYYY-MM-DD HH:MM:SS"},"b":1,"t":"..."}
+    A response without `user` just prints `t` in chat, which looked like the
+    button did nothing.  Send the full refreshed user object so the client
+    updates its state label, timer and map panel."""
+    user, _data = _native_user_payload(saved)
+    hh = saved.get("hh", {})
+    user.update({
+        "guaji": _num(hh.get("guaji", 0)),
+        "guajimap": _num(hh.get("guajimap", hh.get("map", 0))),
+        "guajitime": str(hh.get("guajitime", "") or ""),
+    })
+    return user
 
 
 def _state_view(saved: dict) -> dict:
@@ -310,7 +346,7 @@ def _native_user_payload(saved: dict) -> tuple[dict, dict]:
         "zf1": _num(c.get("zf1", 0)), "speed": _num(c.get("speed", 0)),
         "guaji": _num(saved.get("hh", {}).get("guaji", 0)),
         "guajimap": _num(saved.get("hh", {}).get("map", c.get("map", 0))),
-        "guajitime": saved.get("hh", {}).get("guajitime", ""),
+        "guajitime": str(saved.get("hh", {}).get("guajitime", "") or ""),
         "set_xishu": 0, "set_xingyun": 0, "set_fujia": 0, "signnum": 0,
         "map": _num(c.get("map", 0)), "mapboss": 0, "taskid": 0,
         "hj_num": 0, "hj_lvl": 0, "hj_top": 0, "mj_num": 0, "mj_lvl": 0,
@@ -450,23 +486,28 @@ def _resource_response(module: str, action: str, form: dict, saved: dict) -> dic
     if module == "fight" and action == "guaji":
         ident = _num((form.get("id") or ["1"])[0], 1)
         hh = saved.setdefault("hh", {})
-        hh.update({"map": ident, "guajimap": ident, "started": True, "guaji": 1, "started_utc": datetime.now(timezone.utc).isoformat()})
+        started_utc = datetime.now(timezone.utc).isoformat()
+        hh.update({"map": ident, "guajimap": ident, "started": True, "guaji": 1,
+                   "started_utc": started_utc, "guajitime": _guaji_time_text()})
         saved["character"]["map"] = ident
-        return {"b": 1, "t": "ok", "d": hh, "hh": hh, "guaji": 1, "map": ident}
+        return {"b": 1, "t": "挂机成功", "user": _guaji_start_status(saved),
+                "d": hh, "hh": hh, "guaji": 1, "guajimap": ident, "map": ident}
     if module == "fight" and action == "guajioff":
         reward = _advance_guaji(saved)
         hh = saved.setdefault("hh", {})
         hh.update({"started": False, "guaji": 0})
-        return {"b": 1, "t": "ok", "d": reward, "result": reward, "guaji": 0}
+        return {"b": 1, "t": "已结束挂机", "user": _guaji_start_status(saved),
+                "d": reward, "result": reward, "guaji": 0}
     if module == "hh" and action == "guaji":
         ident = _num((form.get("id") or ["1"])[0], 1)
         hh = saved.setdefault("hh", {})
-        hh.update({"map": ident, "guajimap": ident, "started": True, "guaji": 1, "started_utc": datetime.now(timezone.utc).isoformat()})
-        return {"b": 1, "t": "ok", "d": hh, "hh": hh}
+        hh.update({"map": ident, "guajimap": ident, "started": True, "guaji": 1,
+                   "started_utc": datetime.now(timezone.utc).isoformat(), "guajitime": _guaji_time_text()})
+        return {"b": 1, "t": "挂机成功", "user": _guaji_start_status(saved), "d": hh, "hh": hh}
     if module == "hh" and action == "guajioff":
         reward = _advance_guaji(saved)
         saved.setdefault("hh", {}).update({"started": False, "guaji": 0})
-        return {"b": 1, "t": "ok", "d": reward, "result": reward}
+        return {"b": 1, "t": "已结束挂机", "user": _guaji_start_status(saved), "d": reward, "result": reward}
     if module == "user" and action == "help":
         help_text = (
             "offline help<br>ordinary wash can rearrange equipment coefficients.<br><br>"
