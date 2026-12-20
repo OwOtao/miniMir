@@ -259,7 +259,7 @@ def _battle_response(saved: dict, monster, ident: int):
 def _advance_guaji(saved: dict):
     hh = saved.setdefault("hh", {})
     if not hh.get("started"):
-        return {"count": 0, "exp": 0, "money": 0, "drop": []}
+        return {"count": 0, "exp": 0, "money": 0, "drop": [], "seconds": 0}
     now = datetime.now(timezone.utc)
     started = hh.get("started_utc")
     try:
@@ -267,9 +267,9 @@ def _advance_guaji(saved: dict):
     except (TypeError, ValueError):
         elapsed = 0
     elapsed = min(elapsed, 86400)
-    count = min(1000, elapsed // 10)
+    count = elapsed // 10
     if count <= 0:
-        return {"count": 0, "exp": 0, "money": 0, "drop": []}
+        return {"count": 0, "exp": 0, "money": 0, "drop": [], "seconds": 0}
     mp = _find_row("map", _num(hh.get("map"), 1)) or {}
     exp = _num(mp.get("exp"), 20) * count
     money = _num(mp.get("money"), 20) * count
@@ -279,7 +279,51 @@ def _advance_guaji(saved: dict):
     _grant(saved, exp, money, drops)
     hh["started_utc"] = now.isoformat()
     hh["guajiseconds"] = _num(hh.get("guajiseconds")) + elapsed
-    return {"count": count, "exp": exp, "money": money, "drop": drops}
+    return {"count": count, "exp": exp, "money": money, "drop": drops, "seconds": elapsed}
+
+
+def _guaji_reward_reply(saved: dict, reward: dict):
+    """Build the native guajioff response pieces.
+
+    The live server returns the newly obtained items in an ``item`` array
+    (seat 101 = backpack) and a coloured ``t`` summary.  The client merges
+    those rows into its backpack and prints the summary, so both are needed
+    for a guaji session to actually show its drops.
+    """
+    hh = saved.get("hh", {})
+    mp = _find_row("map", _num(hh.get("map"), 1)) or {}
+    seconds = _num(reward.get("seconds"), 0)
+    totals = {}
+    for drop in reward.get("drop", []):
+        itemid = _num(drop.get("itemid", drop.get("id")), 0)
+        if itemid <= 0:
+            continue
+        totals[itemid] = totals.get(itemid, 0) + max(1, _num(drop.get("num"), 1))
+    rows = []
+    pieces = []
+    for itemid, qty in totals.items():
+        template = _find_row("item", itemid) or {}
+        name = str(template.get("name") or f"物品{itemid}")
+        pieces.append(f"{name}×{qty}")
+        rows.append({
+            "id": itemid, "itemid": itemid, "num": qty, "seat": 101,
+            "xhp": 0, "xmp": 0, "x1": 0, "x2": 0, "x3": 0, "x4": 0,
+            "x5": 0, "x6": 0, "slvl": 0, "g1": 0, "g2": 0,
+        })
+    count = _num(reward.get("count"), 0)
+    if count <= 0:
+        text = "挂机时间太短，没有获得任何道具。"
+    else:
+        pieces.extend([
+            f"金币×{_num(reward.get('money'), 0)}",
+            f"经验×{_num(reward.get('exp'), 0)}",
+        ])
+        text = (
+            "<黄>收益结算：<白>你在【<绿>" + str(mp.get("name", "未知地图")) + "<白>】,"
+            f"奋战了 {seconds // 3600}时{(seconds % 3600) // 60:02d}分{seconds % 60:02d}秒。"
+            f"消灭了{count}个怪物。获得:<绿> " + "  ".join(pieces) + " "
+        )
+    return rows, text
 
 
 def _guaji_start_status(saved: dict) -> dict:
@@ -439,6 +483,31 @@ def _native_talk() -> list[dict]:
     ]
 
 
+def _client_item_rows(rows: list[dict], seat_value: int | None = None) -> list[dict]:
+    """Give bag rows the shape the native client's item handler expects.
+
+    The native response parser only accepts items carrying a ``seat`` /
+    container id; rows without one were silently ignored, so every guaji
+    drop was written to save.json but never appeared in the backpack UI.
+    For ``item&a=loaditem&type=1`` the backpack is container ``101`` (not a
+    1-based slot index - seat 1..60 belongs to a different 13-slot holder
+    and overflows it).
+    """
+    out = []
+    for index, row in enumerate(rows or [], 1):
+        item = dict(row)
+        seat = _num(item.get("seat"), 0)
+        if seat <= 0 and seat_value is not None:
+            seat = seat_value
+        item["seat"] = seat
+        item.setdefault("itemid", _num(item.get("id"), 0))
+        item.setdefault("id", item["itemid"])
+        item.setdefault("num", _num(item.get("count"), 1) or 1)
+        item.setdefault("count", _num(item.get("num"), 1) or 1)
+        out.append(item)
+    return out
+
+
 def _resource_response(module: str, action: str, form: dict, saved: dict) -> dict:
     """Build a tolerant success envelope for post-login initialization calls."""
     # Some client builds only advance when the initialization endpoint keeps
@@ -496,8 +565,9 @@ def _resource_response(module: str, action: str, form: dict, saved: dict) -> dic
         reward = _advance_guaji(saved)
         hh = saved.setdefault("hh", {})
         hh.update({"started": False, "guaji": 0})
-        return {"b": 1, "t": "已结束挂机", "user": _guaji_start_status(saved),
-                "d": reward, "result": reward, "guaji": 0}
+        reward_items, reward_text = _guaji_reward_reply(saved, reward)
+        return {"b": 1, "t": reward_text, "user": _guaji_start_status(saved),
+                "item": reward_items, "d": reward, "result": reward, "guaji": 0}
     if module == "hh" and action == "guaji":
         ident = _num((form.get("id") or ["1"])[0], 1)
         hh = saved.setdefault("hh", {})
@@ -507,7 +577,9 @@ def _resource_response(module: str, action: str, form: dict, saved: dict) -> dic
     if module == "hh" and action == "guajioff":
         reward = _advance_guaji(saved)
         saved.setdefault("hh", {}).update({"started": False, "guaji": 0})
-        return {"b": 1, "t": "已结束挂机", "user": _guaji_start_status(saved), "d": reward, "result": reward}
+        reward_items, reward_text = _guaji_reward_reply(saved, reward)
+        return {"b": 1, "t": reward_text, "user": _guaji_start_status(saved),
+                "item": reward_items, "d": reward, "result": reward}
     if module == "user" and action == "help":
         help_text = (
             "offline help<br>ordinary wash can rearrange equipment coefficients.<br><br>"
@@ -550,7 +622,8 @@ def _resource_response(module: str, action: str, form: dict, saved: dict) -> dic
         item_type = int((form.get("type") or ["1"])[0] or 1)
         items = saved.get("items", {})
         key = {1: "bag", 2: "equipment", 3: "warehouse"}.get(item_type, "bag")
-        payload = {"item": items.get(key, []), "b": 1}
+        seat_value = 101 if item_type == 1 else None
+        payload = {"item": _client_item_rows(items.get(key, []), seat_value), "b": 1}
         if item_type == 1 and not items.get(key, []):
             payload["user"] = {"item102": "\u65e0"}
         return payload
